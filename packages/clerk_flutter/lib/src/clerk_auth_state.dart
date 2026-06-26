@@ -433,6 +433,10 @@ class _SsoWebViewOverlay extends StatefulWidget {
 class _SsoWebViewOverlayState extends State<_SsoWebViewOverlay> {
   late final WebViewController controller;
   Future<String?>? _title;
+  // ZaiNar: set once we intercept the SSO callback redirect, so the benign
+  // WKError 102 that cancelling that navigation triggers can be ignored
+  // (see onWebResourceError).
+  bool _redirectIntercepted = false;
 
   @override
   void initState() {
@@ -445,6 +449,16 @@ class _SsoWebViewOverlayState extends State<_SsoWebViewOverlay> {
         NavigationDelegate(
           onPageFinished: (_) => _updateTitle(),
           onWebResourceError: (e) {
+            // ZaiNar: intercepting com.clerk.flutter://callback in
+            // onNavigationRequest returns NavigationDecision.prevent, which makes
+            // iOS WKWebView fire a benign WKError 102 "Frame load interrupted".
+            // Swallow that one (the pop(url) above drives completion); report
+            // only genuine load failures.
+            if (_redirectIntercepted ||
+                (e.url?.startsWith(clerk.ClerkConstants.oauthRedirect) ??
+                    false)) {
+              return;
+            }
             final l10ns = ClerkAuth.localizationsOf(context);
             widget.onError(
               clerk.ClerkError.clientAppError(
@@ -455,6 +469,7 @@ class _SsoWebViewOverlayState extends State<_SsoWebViewOverlay> {
           onNavigationRequest: (NavigationRequest request) async {
             try {
               if (request.url.startsWith(clerk.ClerkConstants.oauthRedirect)) {
+                _redirectIntercepted = true;
                 scheduleMicrotask(() {
                   if (mounted) {
                     Navigator.of(context).pop(request.url);
